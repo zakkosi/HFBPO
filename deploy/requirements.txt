@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+requests
+numpy
+pandas
+python-dotenv
+openai
+networkx
+pydantic
