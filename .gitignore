@@ -1,0 +1,26 @@
+# API Keys & Secrets
+client_secret_*.json
+*.env
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Bandit state (학습 데이터)
+rapo_bandit_state.json
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Exclude YTB folder
+YTB/
