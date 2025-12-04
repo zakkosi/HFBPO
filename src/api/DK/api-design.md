@@ -288,3 +288,18 @@ weights (기본값):
 ---
 
 Last Updated: 2025-11-28
+● 서버가 응답하지 않네요. 직접 토큰 파일을 업데이트하는 방법으로 진행하겠습니다.
+
+  다른 방법: 브라우저에서 직접 OAuth 인증 후 토큰을 수동으로 업데이트
+
+  1. 이 URL을 브라우저에서 열어주세요:
+  https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&scope=https%3A%2F%2Fwww.googleapis.c    
+  om%2Fauth%2Fyoutube.upload%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube%20https%3A%2F%2Fwww.go    
+  ogleapis.com%2Fauth%2Fyt-analytics.readonly&prompt=consent&state=ATT&response_type=code&client_id=550    
+  996044521-8luac0vqa8sj0jrpa68oi4lgq30k1nqc.apps.googleusercontent.com&redirect_uri=http%3A%2F%2Flocal    
+  host%3A3124%2Fapi%2Fyoutube%2Fauth%2Fcallback
+
+  2. CGXR 채널 계정으로 로그인
+  3. 권한 승인 후 redirect 에러 페이지가 뜰 겁니다. 그 URL에서 code= 파라미터 값을 복사해주세요.
+
+  그 코드를 주시면 제가 토큰을 교환하고 업데이트하겠습니다.

@@ -19,9 +19,13 @@ class RapoGenerator:
     1. Retriever가 토픽에서 관련 후보 검색
     2. 밴딧이 후보 중 최적 조합 선택
     3. GPT가 문장으로 다듬기
+
+    fixed_topic 모드:
+    - 서버 시작 시 고정 토픽으로 ARM(후보 조합)을 미리 생성
+    - 매 요청마다 검색하지 않고 고정된 ARM에서 선택
     """
 
-    def __init__(self, graph_dir: str = "data/graph_output"):
+    def __init__(self, graph_dir: str = "data/graph_output", fixed_topic: str = None):
         self.retriever = ModifierRetriever(graph_dir=graph_dir)
         self.bandit = RapoBanditAgent()
         self.api_key = os.getenv("OPENAI_API_KEY")
@@ -32,12 +36,38 @@ class RapoGenerator:
             print("[RapoGen] Warning: OPENAI_API_KEY not found")
             self.client = None
 
-    def generate(self, topic: str, top_k_places: int = 3, top_k_verbs: int = 5, top_k_scenarios: int = 5) -> dict:
+        # 고정 토픽 모드
+        self.fixed_topic = fixed_topic
+        self.fixed_places = []
+        self.fixed_verbs = []
+        self.fixed_scenarios = []
+        self.fixed_candidates = []
+
+        if fixed_topic:
+            self._init_fixed_arms(fixed_topic)
+
+    def _init_fixed_arms(self, topic: str):
+        """고정 토픽으로 ARM(후보 조합) 미리 생성"""
+        print(f"[RapoGen] Initializing fixed ARMs for topic: {topic}")
+        retrieved = self.retriever.retrieve(
+            topic=topic,
+            top_k_places=3,
+            top_k_verbs=5,
+            top_k_scenarios=5
+        )
+        self.fixed_places = retrieved["places"]
+        self.fixed_verbs = retrieved["verbs"]
+        self.fixed_scenarios = retrieved["scenarios"]
+        self.fixed_candidates = retrieved["combinations"]
+        print(f"[RapoGen] Fixed ARMs initialized: {len(self.fixed_candidates)} combinations")
+
+    def generate(self, topic: str = None, top_k_places: int = 3, top_k_verbs: int = 5, top_k_scenarios: int = 5) -> dict:
         """
         프롬프트 생성
 
         Args:
             topic: 입력 토픽 (예: "디즈니 공주 신혼방 투어")
+                   fixed_topic 모드에서는 생략 가능
             top_k_places: 검색할 place 수
             top_k_verbs: 검색할 verb 수
             top_k_scenarios: 검색할 scenario 수
@@ -53,15 +83,23 @@ class RapoGenerator:
                 "candidates_count": 후보 조합 수
             }
         """
-        # 1. Retriever가 토픽에 맞는 후보 검색
-        retrieved = self.retriever.retrieve(
-            topic=topic,
-            top_k_places=top_k_places,
-            top_k_verbs=top_k_verbs,
-            top_k_scenarios=top_k_scenarios
-        )
+        # 토픽 결정 (고정 토픽 모드 지원)
+        use_topic = topic or self.fixed_topic
+        if not use_topic:
+            raise ValueError("topic이 필요합니다 (또는 fixed_topic 모드 사용)")
 
-        candidates = retrieved["combinations"]
+        # 고정 토픽 모드: 미리 생성된 ARM 사용
+        if self.fixed_topic and self.fixed_candidates:
+            candidates = self.fixed_candidates
+        else:
+            # 동적 검색 모드
+            retrieved = self.retriever.retrieve(
+                topic=use_topic,
+                top_k_places=top_k_places,
+                top_k_verbs=top_k_verbs,
+                top_k_scenarios=top_k_scenarios
+            )
+            candidates = retrieved["combinations"]
 
         # 2. 밴딧이 후보 중에서 최적 조합 선택
         selection = self.bandit.select_combination(candidates=candidates)
@@ -71,7 +109,7 @@ class RapoGenerator:
         scenario = selection["scenario"]
 
         # 3. GPT로 문장 다듬기
-        prompt = self._refine_with_gpt(topic, place, verb, scenario)
+        prompt = self._refine_with_gpt(use_topic, place, verb, scenario)
 
         return {
             "prompt": prompt,
@@ -92,6 +130,7 @@ class RapoGenerator:
 
         system_prompt = """You are a video prompt expert.
 Convert the given elements into a cinematic video prompt.
+IMPORTANT: You MUST include the Topic keyword in the prompt.
 Keep it under 50 words. Focus on visual details.
 Output only the prompt, no explanation."""
 

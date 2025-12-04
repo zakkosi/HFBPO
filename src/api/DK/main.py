@@ -4,6 +4,7 @@ HFBPO FastAPI Server
 - POST /reward: 단일 보상 업데이트
 - POST /batch-reward: 다중 보상 업데이트
 - POST /calculate-reward: Analytics → reward 변환
+- POST /update-policy: Google Sheets + Analytics 자동 피드백 루프
 - GET /stats: 통계 조회
 """
 import os
@@ -21,6 +22,9 @@ from typing import List, Optional
 from dotenv import load_dotenv
 
 from src.generators.rapo_generator import RapoGenerator
+from src.api.google_sheets_client import GoogleSheetsClient
+from src.api.analytics_client import AnalyticsClient
+from src.core.reward_calculator import RewardCalculator
 
 # .env 로드
 load_dotenv(project_root / ".env")
@@ -44,12 +48,41 @@ app.add_middleware(
 # Generator 초기화 (서버 시작 시 한 번만)
 generator: Optional[RapoGenerator] = None
 
+# Google Sheets & Analytics 클라이언트
+sheets_client: Optional[GoogleSheetsClient] = None
+analytics_client: Optional[AnalyticsClient] = None
+reward_calc: Optional[RewardCalculator] = None
+
 
 def get_generator() -> RapoGenerator:
     global generator
     if generator is None:
         generator = RapoGenerator()
     return generator
+
+
+def get_sheets_client() -> GoogleSheetsClient:
+    global sheets_client
+    if sheets_client is None:
+        sheets_client = GoogleSheetsClient(
+            credentials_path=os.getenv("GOOGLE_SHEETS_CREDENTIALS", "GOOGLE_SHEETS_CREDENTIALS.json"),
+            sheet_id=os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
+        )
+    return sheets_client
+
+
+def get_analytics_client() -> AnalyticsClient:
+    global analytics_client
+    if analytics_client is None:
+        analytics_client = AnalyticsClient()
+    return analytics_client
+
+
+def get_reward_calc() -> RewardCalculator:
+    global reward_calc
+    if reward_calc is None:
+        reward_calc = RewardCalculator()
+    return reward_calc
 
 
 # ============== Request/Response Models ==============
@@ -123,13 +156,14 @@ class CalculateRewardResponse(BaseModel):
 def root():
     return {
         "service": "HFBPO",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "description": "Human Feedback Bandit Prompt Optimization",
         "endpoints": {
             "POST /generate": "토픽 → 프롬프트 생성",
             "POST /reward": "단일 보상 업데이트",
             "POST /batch-reward": "다중 보상 업데이트",
             "POST /calculate-reward": "Analytics → reward 변환",
+            "POST /update-policy": "Google Sheets + Analytics 자동 피드백 루프",
             "GET /stats": "상위 조합 통계"
         }
     }
@@ -317,6 +351,74 @@ def get_stats():
         },
         "top_10": top_combinations
     }
+
+
+class UpdatePolicyResponse(BaseModel):
+    processed_count: int
+    details: List[dict]
+
+
+@app.post("/update-policy", response_model=UpdatePolicyResponse)
+def update_policy():
+    """
+    자동 피드백 루프:
+    1. Google Sheets에서 PENDING 상태 & 6시간 경과한 영상 조회
+    2. YouTube Analytics에서 성과 지표 수집
+    3. RewardCalculator로 0~1 점수 계산
+    4. Bandit 가중치 업데이트
+    5. Sheet 상태 업데이트 (DONE)
+    """
+    sheets = get_sheets_client()
+    analytics = get_analytics_client()
+    calc = get_reward_calc()
+    gen = get_generator()
+
+    if not sheets.client:
+        raise HTTPException(
+            status_code=503,
+            detail="Google Sheets Client not initialized (Check GOOGLE_SHEETS_CREDENTIALS)"
+        )
+
+    pending_videos = sheets.get_pending_videos()
+    processed_details = []
+
+    for video in pending_videos:
+        video_id = str(video.get("VideoID"))
+        combination_key = video.get("CombinationKey", "")
+        row_index = video.get("row_index")
+
+        if not combination_key:
+            print(f"[UpdatePolicy] Skipping {video_id}: No combination_key")
+            continue
+
+        # YouTube Analytics에서 성과 수집
+        metrics = analytics.get_video_analytics(video_id)
+        if not metrics:
+            print(f"[UpdatePolicy] Skipping {video_id}: No metrics found")
+            continue
+
+        # RewardCalculator로 점수 계산
+        reward = calc.calculate_reward(metrics)
+
+        # Bandit 업데이트
+        gen.update_reward(combination_key, reward)
+
+        # Sheet 상태 업데이트
+        sheets.update_video_status(row_index, "DONE", reward)
+
+        processed_details.append({
+            "video_id": video_id,
+            "combination_key": combination_key,
+            "reward": round(reward, 4),
+            "metrics": metrics
+        })
+
+        print(f"[UpdatePolicy] Processed {video_id}: reward={reward:.4f}")
+
+    return UpdatePolicyResponse(
+        processed_count=len(processed_details),
+        details=processed_details
+    )
 
 
 # ============== Main ==============

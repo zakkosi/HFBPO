@@ -7,3 +7,5 @@ python-dotenv
 openai
 networkx
 pydantic
+gspread
+google-auth

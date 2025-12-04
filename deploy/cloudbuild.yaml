@@ -47,6 +47,8 @@ steps:
       - '8888'
       - '--set-secrets'
       - 'OPENAI_API_KEY=OPENAI_API_KEY:latest'
+      - '--set-env-vars'
+      - 'GOOGLE_SHEETS_SPREADSHEET_ID=1mjCpZ-yzolphxY82Ccu4WWtoIiANJTMjUZFuleJQf5o'
 
 substitutions:
   _SERVICE_NAME: hfbpo-api
